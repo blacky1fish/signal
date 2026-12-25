@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10303a">
+<title>إشاراتي</title>
+<style>
+:root{--bg:#eef3f2;--card:#fff;--ink:#10303a;--up:#0a7d5a;--down:#b83250;--mute:#5d7379}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c2229;--card:#143540;--ink:#e6f0ee;--up:#35c896;--down:#f0718b;--mute:#9bb3b8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;padding:20px;max-width:440px;margin-inline:auto}
+input,select,button{width:100%;font:inherit;padding:14px;margin-bottom:10px;border-radius:10px;border:1px solid var(--mute);background:var(--card);color:var(--ink)}
+button{background:var(--ink);color:var(--bg);border:0;font-weight:700}
+button:disabled{opacity:.5}
+#out{text-align:center;padding:32px 8px;min-height:200px}
+#dir{font-size:3.5rem;font-weight:800;margin:0}
+.up{color:var(--up)}.down{color:var(--down)}
+p,small{color:var(--mute);line-height:1.6}
+</style>
+</head>
+<body>
+<h1>إشاراتي</h1>
+<input id="key" type="password" placeholder="مفتاح twelvedata" aria-label="مفتاح البيانات">
+<select id="pair" aria-label="الزوج"><option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option></select>
+<button id="go">أعطني إشارة</button>
+<div id="out" aria-live="polite"><p id="dir"></p><p id="info">اختر الزوج واطلب إشارة.</p></div>
+<p id="stats"></p>
+<button id="reset">تصفير النتائج</button>
+<small>إشارات تجريبية غير مضمونة. نفّذ على الحساب التجريبي أولاً، ولا تستخدمها لأزواج OTC.</small>
+
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let stats=load('stats',{win:0,loss:0,draw:0}), pending=load('pending',null), busy=false;
+$('key').value=load('key','');
+$('key').onchange=e=>save('key',e.target.value.trim());
+
+async function api(path,params){
+  const q=new URLSearchParams({...params,apikey:$('key').value.trim()});
+  const d=await (await fetch(`https://api.twelvedata.com/${path}?${q}`)).json();
+  if(d.status==='error') throw new Error('رفض مزود البيانات الطلب. تأكد من المفتاح والحد اليومي.');
+  return d;
+}
+const price=async p=>Number((await api('price',{symbol:p})).price);
+const ema=(v,n)=>v.reduce((a,x)=>x*2/(n+1)+a*(1-2/(n+1)));
+function rsi(v,n=14){
+  let g=0,l=0;
+  for(let i=1;i<v.length;i++){
+    const d=v[i]-v[i-1], up=Math.max(d,0), dn=Math.max(-d,0);
+    if(i<=n){g+=up/n;l+=dn/n}else{g=(g*(n-1)+up)/n;l=(l*(n-1)+dn)/n}
+  }
+  return l===0?100:100-100/(1+g/l);
+}
+function show(dir,cls,info){$('dir').textContent=dir;$('dir').className=cls;$('info').textContent=info}
+function showStats(){
+  const t=stats.win+stats.loss;
+  $('stats').textContent=`رابحة ${stats.win}، خاسرة ${stats.loss}، تعادل ${stats.draw}. نسبة الربح: ${t?(100*stats.win/t).toFixed(1)+'%':'لا يوجد بعد'}`;
+}
+
+$('go').onclick=async()=>{
+  if(!$('key').value.trim()) return show('','','أدخل مفتاح البيانات أولاً.');
+  busy=true;$('go').disabled=true;show('','','جارٍ التحليل…');
+  try{
+    const pair=$('pair').value;
+    const d=await api('time_series',{symbol:pair,interval:'5min',outputsize:100,timezone:'UTC'});
+    const c=d.values.reverse();
+    if(Date.now()-Date.parse(c.at(-1).datetime.replace(' ','T')+'Z')>900000) return show('','','السوق مغلق أو البيانات قديمة.');
+    const v=c.slice(0,-1).map(x=>Number(x.close));
+    const f=ema(v,9), s=ema(v,21), r=rsi(v);
+    const up=f>s&&r>50&&r<70, down=f<s&&r<50&&r>30;
+    if(!up&&!down) return show('انتظر','',`لا توجد إشارة الآن (RSI ${r.toFixed(0)}).`);
+    const entry=await price(pair);
+    pending={pair,up,entry,end:Date.now()+300000};save('pending',pending);
+  }catch(e){show('','',e instanceof TypeError?'تعذر الاتصال. افحص الإنترنت.':e.message)}
+  finally{busy=false;$('go').disabled=!!pending}
+};
+
+async function tick(){
+  if(!pending||busy) return;
+  $('go').disabled=true;
+  const p=pending, left=Math.ceil((p.end-Date.now())/1000);
+  if(left>0) return show(p.up?'شراء ⬆':'بيع ⬇',p.up?'up':'down',`${p.pair} عند ${p.entry}، المتبقي ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`);
+  busy=true;
+  try{
+    if(left<-60) show('','','فات وقت الفحص، لم تُحسب الصفقة.');
+    else{
+      const end=await price(p.pair);
+      const k=end===p.entry?'draw':(end>p.entry)===p.up?'win':'loss';
+      stats[k]++;save('stats',stats);showStats();
+      show({win:'رابحة',loss:'خاسرة',draw:'تعادل'}[k],k==='win'?'up':k==='loss'?'down':'',`دخول ${p.entry}، خروج ${end}`);
+    }
+  }catch{show('','','تعذر فحص النتيجة، لم تُحسب.')}
+  pending=null;save('pending',null);busy=false;$('go').disabled=false;
+}
+$('reset').onclick=()=>{stats={win:0,loss:0,draw:0};save('stats',stats);showStats()};
+showStats();setInterval(tick,1000);
+</script>
+</body>
+</html>
