@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#10303a">
+<link rel="manifest" href="manifest.json">
 <title>إشاراتي</title>
 <style>
 :root{--bg:#eef3f2;--card:#fff;--ink:#10303a;--up:#0a7d5a;--down:#b83250;--mute:#5d7379}
@@ -95,6 +96,7 @@ async function tick(){
   pending=null;save('pending',null);busy=false;$('go').disabled=false;
 }
 $('reset').onclick=()=>{stats={win:0,loss:0,draw:0};save('stats',stats);showStats()};
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 showStats();setInterval(tick,1000);
 </script>
 </body>
